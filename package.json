@@ -1,0 +1,18 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "engines": {"node": ">=22.13"},
+  "scripts": {
+    "dev:server": "npm run dev -w @twiggy/server",
+    "dev:web": "npm run dev -w @twiggy/web",
+    "build": "npm run build -w @twiggy/server && npm run build -w @twiggy/web",
+    "db:generate": "npm run db:generate -w @twiggy/server",
+    "db:migrate": "npm run db:migrate -w @twiggy/server",
+    "db:deploy": "npm run db:deploy -w @twiggy/server",
+    "db:seed": "npm run db:seed -w @twiggy/server",
+    "db:studio": "npm run db:studio -w @twiggy/server",
+    "test": "npm run test -w @twiggy/server"
+  }
+}

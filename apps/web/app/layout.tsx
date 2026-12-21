@@ -1,0 +1,7 @@
+import type { ReactNode } from "react";
+import "./globals.css";
+
+export const metadata = { title: "Twiggy Genie", description: "Food ordering assistant" };
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return <html lang="en"><body>{children}</body></html>;
+}

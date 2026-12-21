@@ -1,0 +1,7 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #fff9f2; color: #27231f; }
+main { max-width: 700px; padding: 72px 24px; margin: auto; }
+.brand { font-weight: 800; color: #b94810; font-size: 24px; }
+.brand span { color: #27231f; font-weight: 500; }
+h1 { font-size: clamp(36px, 6vw, 64px); line-height: 1.1; letter-spacing: -.04em; }
+p { line-height: 1.6; }
