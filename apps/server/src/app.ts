@@ -10,6 +10,10 @@ import { issueToken, requireAuth } from "./auth";
 import { hashPassword, verifyPassword } from "./password";
 import { evalProfileSchema, makeEvalProfile, profilePatchSchema, profileSchema } from "./profile";
 
+import {commerceRouter} from "./commerce/routes";
+import {CommerceError} from "./commerce/errors";
+import {withUserLock} from "./commerce/database";
+
 const emailSchema = z.string().trim().email().max(254).toLowerCase();
 const passwordSchema = z.string().min(8).max(128);
 const registerSchema = z.object({email:emailSchema,password:passwordSchema,profile:profileSchema}).strict();
@@ -67,12 +71,12 @@ export function createApp() {
     const patch = profilePatchSchema.parse(req.body);
     const userId: string = res.locals.auth.id;
     // Invalidate outstanding previews when profile changes.
-    const profile = await prisma.$transaction(async tx => {
+    const profile = await withUserLock(userId, async tx => {
       const result = await tx.profile.update({where:{userId},data:patch});
       await tx.cart.updateMany({where:{userId},data:{version:{increment:1}}});
       return result;
     });
-    // Day 2: validate any cart contents against the updated profile before checkout.
+    // Commerce validates the updated profile again on cart writes and checkout.
     res.json(profile);
   });
 
@@ -89,8 +93,13 @@ export function createApp() {
     res.json({token:issueToken(user.id,true)});
   });
 
+  app.use("/api", commerceRouter());
   app.use((_req,res) => {res.status(404).json({error:{code:"NOT_FOUND",message:"Route not found"}})});
   const handleError: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (err instanceof CommerceError) {
+      res.status(err.status).json({error:{code:err.code,message:err.message,details:err.details}});
+      return;
+    }
     if (err instanceof ZodError) {
       res.status(400).json({error:{code:"VALIDATION_ERROR",message:"Invalid request",details:err.issues.map(i=>({path:i.path,message:i.message}))}});
       return;
