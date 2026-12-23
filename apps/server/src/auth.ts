@@ -17,6 +17,7 @@ export function issueToken(userId: string, isEval = false): string {
 export const requireAuth: RequestHandler = async (req, res, next) => {
   const match = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "");
   if (!match?.[1]) {
+    res.setHeader("WWW-Authenticate","Bearer");
     res.status(401).json({error: {code:"UNAUTHORIZED", message:"Bearer token required"}});
     return;
   }
@@ -26,11 +27,13 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
     if (typeof claims === "string" || typeof claims.sub !== "string" || typeof claims.exp !== "number") throw new Error("Invalid claims");
     userId = claims.sub;
   } catch {
+    res.setHeader("WWW-Authenticate","Bearer");
     res.status(401).json({error: {code:"UNAUTHORIZED", message:"Invalid or expired token"}});
     return;
   }
   const user = await prisma.user.findUnique({where:{id:userId},select:{id:true,isEval:true}});
   if (!user) {
+    res.setHeader("WWW-Authenticate","Bearer");
     res.status(401).json({error:{code:"UNAUTHORIZED",message:"User not found"}});
     return;
   }

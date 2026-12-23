@@ -10,6 +10,7 @@ import { issueToken, requireAuth } from "./auth";
 import { hashPassword, verifyPassword } from "./password";
 import { evalProfileSchema, makeEvalProfile, profilePatchSchema, profileSchema } from "./profile";
 
+import {mcpRouter} from "./mcp/routes";
 import {commerceRouter} from "./commerce/routes";
 import {CommerceError} from "./commerce/errors";
 import {withUserLock} from "./commerce/database";
@@ -28,6 +29,7 @@ export function createApp() {
   app.disable("x-powered-by");
   if (config.TRUST_PROXY_HOPS > 0) app.set("trust proxy", config.TRUST_PROXY_HOPS);
   app.use(helmet());
+  app.use("/mcp", mcpRouter());
   app.use(cors({origin:config.WEB_ORIGIN,allowedHeaders:["Content-Type","Authorization"]}));
   app.use(express.json({limit:"32kb"}));
 
