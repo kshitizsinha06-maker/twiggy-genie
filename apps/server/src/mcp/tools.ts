@@ -1,4 +1,4 @@
-import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
+﻿import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {CallToolResult} from "@modelcontextprotocol/sdk/types.js";
 import {z,ZodError} from "zod";
 import {CommerceError} from "../commerce/errors";
@@ -17,7 +17,7 @@ function toolError(code:string,message:string,details?:unknown):CallToolResult{
   // Error content is not subject to the success output schema.
   return {isError:true,content:[{type:"text",text:JSON.stringify(data)}]};
 }
-async function result(schema:z.AnyZodObject,action:()=>Promise<unknown>):Promise<CallToolResult>{
+async function result(schema:z.ZodObject,action:()=>Promise<unknown>):Promise<CallToolResult>{
   let value:unknown;
   try{value=await action();}
   catch(error){
@@ -52,15 +52,15 @@ export function createTwiggyMcpServer(userId:string){
 
   // Keep domain types inferred from each Zod schema without expanding the
   // SDK's large generic type graph for every output schema.
-  function register<I extends z.AnyZodObject>(
-    name:string, options:{title:string;description:string;inputSchema:I;outputSchema:z.AnyZodObject;annotations:typeof readOnly},
+  function register<I extends z.ZodObject>(
+    name:string, options:{title:string;description:string;inputSchema:I;outputSchema:z.ZodObject;annotations:typeof readOnly},
     callback:(args:z.output<I>)=>Promise<CallToolResult>
   ){
     // SDK supports both Zod 3 and Zod 4; TypeScript can otherwise exceed its
     // inference depth on the compatibility union. The narrow adapter is
     // safe because the schemas are parsed before the domain call.
     const registerSdk=server.registerTool as unknown as (
-      name:string,opts:{title:string;description:string;inputSchema:z.AnyZodObject;outputSchema:z.AnyZodObject;annotations:typeof readOnly},
+      name:string,opts:{title:string;description:string;inputSchema:z.ZodObject;outputSchema:z.ZodObject;annotations:typeof readOnly},
       handler:(args:unknown)=>Promise<CallToolResult>
     )=>unknown;
     registerSdk.call(server,name,options,async args=>callback(options.inputSchema.parse(args)));
@@ -68,7 +68,7 @@ export function createTwiggyMcpServer(userId:string){
 
   register("search_restaurants",{
     title:"Search eligible restaurants",
-    description:"Find open restaurants in your delivery city and matching dishes. Filters include diet, allergens to exclude (array), cuisine, dish_name, restaurant_name, max_price, max_total, max_eta (minutes), min_rating, min_spice, max_spice (0–5), limit. Search is read-only; pass the user's explicit constraints again when adding dishes.",
+    description:"Find open restaurants in your delivery city and matching dishes. Filters include diet, allergens to exclude (array), cuisine, dish_name, restaurant_name, max_price, max_total, max_eta (minutes), min_rating, min_spice, max_spice (0â€“5), limit. Search is read-only; pass the user's explicit constraints again when adding dishes.",
     inputSchema:searchSchema,outputSchema:searchOutput,annotations:readOnly
   },x=>result(searchOutput,()=>searchRestaurants(userId,x)));
 
@@ -136,3 +136,4 @@ export function createTwiggyMcpServer(userId:string){
 
   return server;
 }
+
