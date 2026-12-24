@@ -121,13 +121,23 @@ A streaming parser regression caused by environment-variable initialization was 
 
 ## 8. Security Review
 
-Performed dependency audits for both development and production dependencies.
+Performed full and production dependency audits, initially identifying five high-severity findings.
 
-Five high-severity findings were reported across `deepmerge-ts`, `effect` and `zod`.
+Upgraded Zod from `3.25.76` to `4.6.7` and updated MCP schema type definitions for Zod 4 compatibility. Regression testing was completed following the migration.
 
-Forced dependency upgrades were avoided because the proposed fixes introduce major version changes. Controlled remediation and compatibility testing remain pending.
+The updated audit confirmed that the Zod vulnerability was resolved.
+
+Four remaining findings originate from Prisma's configuration dependency chain, involving `deepmerge-ts` and `effect`.
+
+Prisma and Prisma Client were retained at version `6.19.3` to avoid introducing breaking ORM changes before final evaluation. Further remediation requires controlled migration and compatibility testing.
 
 Environment files were verified to be excluded from Git tracking.
+
+Reviewed the MCP and Genie endpoints for authentication, request size limits, rate limiting and session management.
+
+Added a global limit of five concurrent Genie conversation turns, per-user rate limiting for order endpoints and reliable session cleanup following MCP client failures.
+
+Both backend and frontend production builds were successfully verified after the security changes.
 
 ## 9. Current Limitations
 

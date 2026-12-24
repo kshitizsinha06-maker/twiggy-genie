@@ -13,14 +13,18 @@ const input=z.object({conversation_id:uuid,message:z.string().trim().min(1).max(
 export function genieRouter(model:Model=geminiModel){
   const router=Router(),sessions=new Map<string,Session>();
   const busyUsers=new Set<string>();
+  const MAX_CONCURRENT_TURNS=5;
   router.use(requireAuth);
   router.use((_req,res,next)=>{res.setHeader("Cache-Control","no-store");next();});
   const limiter=rateLimit({windowMs:60_000,limit:30,standardHeaders:"draft-7",legacyHeaders:false,keyGenerator:(_req,res)=>res.locals.auth.id});
+  const orderLimiter=rateLimit({windowMs:60_000,limit:60,standardHeaders:"draft-7",legacyHeaders:false,keyGenerator:(_req,res)=>res.locals.auth.id});
+  router.use("/orders",orderLimiter);
   router.post("/chat",limiter,async(req,res)=>{
     const body=input.parse(req.body),userId=res.locals.auth.id as string;
     const key=userId+":"+body.conversation_id;
     for(const [id,s] of sessions)if(!s.busy&&Date.now()-s.updated>60*60_000)sessions.delete(id);
     if(busyUsers.has(userId)){res.status(409).json({error:{code:"BUSY",message:"Wait for the current Genie response."}});return;}
+    if(busyUsers.size>=MAX_CONCURRENT_TURNS){res.status(503).json({error:{code:"CAPACITY",message:"Genie is currently busy. Please try again shortly."}});return;}
     if(!sessions.has(key)&&sessions.size>=500){res.status(503).json({error:{code:"CAPACITY",message:"Try again later."}});return;}
     const session=sessions.get(key)??newSession();sessions.set(key,session);session.busy=true;busyUsers.add(userId);
     const controller=new AbortController();res.on("close",()=>controller.abort());
@@ -38,7 +42,21 @@ export function genieRouter(model:Model=geminiModel){
       session.pending=undefined;emit("preview_clear",null);
       const msg=e instanceof Error&&/^(Set GEMINI_API_KEY|Invalid GEMINI_MODEL|Gemini request failed|Gemini response did not finish|Gemini stream returned)/.test(e.message)?e.message:"Genie could not finish this request. Check the cart or orders before retrying.";
       emit("error",msg);
-    }finally{await client?.close();session.busy=false;busyUsers.delete(userId);res.end();}
+    }finally{
+  try{
+    await client?.close();
+  }catch{
+    console.warn("Genie MCP client cleanup failed");
+  }finally{
+    session.busy=false;
+    session.updated=Date.now();
+    busyUsers.delete(userId);
+
+    if(!res.destroyed&&!res.writableEnded){
+      res.end();
+    }
+  }
+}
   });
   router.get("/orders",async(_req,res)=>{
     const records=await prisma.order.findMany({where:{userId:res.locals.auth.id},orderBy:{createdAt:"desc"},take:20,select:{id:true,status:true,total:true,etaMinutes:true,createdAt:true,restaurant:{select:{name:true}},items:{select:{name:true,quantity:true}}}});
