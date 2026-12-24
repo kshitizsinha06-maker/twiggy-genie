@@ -12,28 +12,10 @@ const readOnly={readOnlyHint:true,destructiveHint:false,idempotentHint:true,open
 const mutation={readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false};
 const destructive={readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false};
 
-function toolError(
-  code: string,
-  message: string,
-  details?: unknown
-): CallToolResult {
-  const data = {
-    error: {
-      code,
-      message,
-      ...(details === undefined ? {} : { details })
-    }
-  };
-
-  return {
-    isError: true,
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify(data)
-      }
-    ]
-  };
+function toolError(code:string,message:string,details?:unknown):CallToolResult{
+  const data={error:{code,message,...(details===undefined?{}:{details})}};
+  // Error content is not subject to the success output schema.
+  return {isError:true,content:[{type:"text",text:JSON.stringify(data)}]};
 }
 async function result(schema:z.AnyZodObject,action:()=>Promise<unknown>):Promise<CallToolResult>{
   let value:unknown;

@@ -39,7 +39,9 @@ async function success(client:Client,name:string,args:Record<string,unknown>={})
 async function blocked(client:Client,name:string,args:Record<string,unknown>,code:string){
   const r=await client.callTool({name,arguments:args});
   assert.equal(r.isError,true,JSON.stringify(r));
-  assert.equal((r.structuredContent as any)?.error?.code,code,JSON.stringify(r));
+  assert.equal(r.structuredContent,undefined);
+  const first=r.content?.[0]; assert.ok(first?.type==="text");
+  assert.equal(JSON.parse(first.text).error.code,code,JSON.stringify(r));
 }
 async function candidate(c:Client,filters:Record<string,unknown>={}){
   const r=await success(c,"search_restaurants",filters);
@@ -143,6 +145,8 @@ test("MCP rejects direct dietary/allergen violations, stale previews, foreign co
   const order=await success(ca,"place_order",{confirmation_id:next.confirmation_id});
   await blocked(cb,"track_order",{order_id:order.order_id},"ORDER_NOT_FOUND");
   await blocked(cb,"cancel_order",{order_id:order.order_id},"ORDER_NOT_FOUND");
+  await prisma.order.update({where:{id:order.order_id},data:{status:"DELIVERED",createdAt:new Date(Date.now()-100_000)}});
+  await blocked(ca,"cancel_order",{order_id:order.order_id},"CANCELLATION_NOT_ALLOWED");
 });
 
 test("MCP high-value checkout cannot be completed without trusted separate approval",async()=>{

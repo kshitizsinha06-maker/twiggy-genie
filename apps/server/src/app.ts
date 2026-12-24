@@ -10,6 +10,8 @@ import { issueToken, requireAuth } from "./auth";
 import { hashPassword, verifyPassword } from "./password";
 import { evalProfileSchema, makeEvalProfile, profilePatchSchema, profileSchema } from "./profile";
 
+import {genieRouter} from "./genie/routes";
+import type {Model} from "./genie/model";
 import {mcpRouter} from "./mcp/routes";
 import {commerceRouter} from "./commerce/routes";
 import {CommerceError} from "./commerce/errors";
@@ -24,7 +26,7 @@ const userSelect = {
   id:true, email:true, isEval:true, createdAt:true, profile:true
 } satisfies Prisma.UserSelect;
 
-export function createApp() {
+export function createApp(model?:Model) {
   const app = express();
   app.disable("x-powered-by");
   if (config.TRUST_PROXY_HOPS > 0) app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -95,6 +97,7 @@ export function createApp() {
     res.json({token:issueToken(user.id,true)});
   });
 
+  app.use("/api/genie", genieRouter(model));
   app.use("/api", commerceRouter());
   app.use((_req,res) => {res.status(404).json({error:{code:"NOT_FOUND",message:"Route not found"}})});
   const handleError: ErrorRequestHandler = (err, _req, res, _next) => {
