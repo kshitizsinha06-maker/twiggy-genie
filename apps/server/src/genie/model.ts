@@ -232,7 +232,17 @@ async function requestModel(
     throw new Error("Invalid Gemini model name.");
   }
 
-  await throttle(model, input.signal);
+  const throttleStarted = performance.now();
+
+await throttle(model, input.signal);
+
+console.log(
+  `[Perf] Gemini throttle ${model}: ${Math.round(
+    performance.now() - throttleStarted
+  )}ms`
+);
+
+const inferenceStarted = performance.now();
 
   const signal = input.signal
     ? AbortSignal.any([
@@ -373,7 +383,11 @@ async function requestModel(
       "Gemini response did not finish normally. Please try again."
     );
   }
-
+  console.log(
+    `[Perf] Gemini inference ${model}: ${Math.round(
+      performance.now() - inferenceStarted
+    )}ms`
+  );
   return { parts, inputTokens, outputTokens };
 }
 

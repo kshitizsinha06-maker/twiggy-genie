@@ -108,20 +108,32 @@ export async function runTurn(opts: { session: Session; message: string; approva
   const { session: s, message, client, emit, model } = opts;
   let answer = "", calls = 0, modelCalls = 0, modelRequests = 0, inputTokens = 0, outputTokens = 0, mutated = false;
   const started = Date.now();
+  let latestCart: z.infer<typeof cartOutput> | undefined;
+
+  let toolTimeMs = 0;
+  let modelTimeMs = 0;
   const say = (t: string) => { answer += t; emit("text", t); };
   async function call(name: string, args: Data = {}) {
     if (opts.signal?.aborted) throw new Error("Request ended.");
-    calls++; emit("tool_start", { name, args });
+    calls++;
+
+const toolStarted = performance.now();
+
+emit("tool_start", { name, args });
     try {
       const r = await client.call(name, args);
       emit("tool_end", { name, ok: r.ok, summary: r.ok ? "Completed" : errorMessage(r.data) });
       if (r.ok && ["view_cart", "add_to_cart", "update_cart_item", "replace_cart_item", "remove_from_cart", "clear_cart", "preview_order"].includes(name)) {
         // Preview fields are separated from cart shape.
         const { confirmation_id: _, expires_at: __, confirmation_required: ___, ...cart } = r.data;
-        emit("cart", cartOutput.parse(cart));
+        latestCart = cartOutput.parse(cart);
+        emit("cart", latestCart);
       }
       return r;
     } catch (e) { emit("tool_end", { name, ok: false, summary: "Tool call failed" }); throw e; }
+    finally{
+      toolTimeMs += performance.now() - toolStarted;
+    }
   }
   function present(p: Preview, stage: Pending["stage"]) {
     const approvalId = randomUUID(); s.pending = { preview: p, stage, approvalId }; emit("preview", { ...p, stage, approval_id: approvalId });
@@ -240,6 +252,14 @@ export async function runTurn(opts: { session: Session; message: string; approva
   explicitConstraints(message)
 );
 
+if (
+  /^(?:preview(?: my| the)? (?:cart|order)|checkout)[.!]?$/i
+    .test(command)
+) {
+  await preview();
+  return;
+}
+
 const cart = await call("view_cart");
 
 if (!cart.ok) {
@@ -272,6 +292,8 @@ if (
     for (let round = 0; round < config.GEMINI_MAX_ROUNDS; round++) {
       modelCalls++;
 
+      const modelStarted = performance.now();
+
       const response = await model(
         {
           system: instructions,
@@ -285,9 +307,21 @@ if (
         },
         say
       );
+      modelTimeMs += performance.now() - modelStarted;
       inputTokens += response.inputTokens; outputTokens += response.outputTokens;
       const functions = response.parts.filter(p => p.functionCall);
-      if (!functions.length) { if (mutated && !s.pending) { const current = await call("view_cart"); if (current.ok && Array.isArray(current.data.items) && current.data.items.length > 0) await preview(); } return; }
+      if (!functions.length) {
+  if (
+    mutated &&
+    !s.pending &&
+    latestCart &&
+    latestCart.items.length > 0
+  ) {
+    await preview();
+  }
+
+  return;
+}
       contents.push({ role: "model", parts: response.parts });
       const replies: Part[] = [];
       for (const part of functions) {
@@ -309,12 +343,7 @@ if (
       }
       contents.push({ role: "user", parts: replies });
     }
-    const finalCart = await call("view_cart");
-
-if (
-  finalCart.ok &&
-  cartOutput.parse(finalCart.data).items.length > 0
-) {
+    if (latestCart && latestCart.items.length > 0) {
   say(
     "\nI reached the tool limit. " +"Review your draft cart before continuing."
   );
@@ -338,6 +367,6 @@ if (
   } finally {
     remember(s, message, answer);
     s.updated = Date.now();
-    emit("metrics", { tool_calls: calls, model_calls: modelCalls, model_requests: modelRequests, input_tokens: inputTokens, output_tokens: outputTokens, latency_ms: Date.now() - started });
+    emit("metrics", { tool_calls: calls, model_calls: modelCalls, model_requests: modelRequests, input_tokens: inputTokens, output_tokens: outputTokens, latency_ms: Date.now() - started, tool_time_ms: Math.round(toolTimeMs), model_time_ms: Math.round(modelTimeMs)});
   }
 }

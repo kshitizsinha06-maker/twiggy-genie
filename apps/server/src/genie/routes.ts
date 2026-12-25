@@ -4,7 +4,7 @@ import {z} from "zod";
 import {requireAuth} from "../auth";
 import {prisma} from "../db";
 import {approveExtra} from "../commerce/orders";
-import {connectCommerce} from "./mcp-client";
+import {connectCommerce,lazyCommerce} from "./mcp-client";
 import {geminiModel,type Model} from "./model";
 import {newSession,runTurn,type Session} from "./agent";
 import {uuid} from "../commerce/schemas";
@@ -20,6 +20,7 @@ export function genieRouter(model:Model=geminiModel){
   const orderLimiter=rateLimit({windowMs:60_000,limit:60,standardHeaders:"draft-7",legacyHeaders:false,keyGenerator:(_req,res)=>res.locals.auth.id});
   router.use("/orders",orderLimiter);
   router.post("/chat",limiter,async(req,res)=>{
+    const requestStarted = performance.now();
     const body=input.parse(req.body),userId=res.locals.auth.id as string;
     const key=userId+":"+body.conversation_id;
     for(const [id,s] of sessions)if(!s.busy&&Date.now()-s.updated>60*60_000)sessions.delete(id);
@@ -32,12 +33,75 @@ export function genieRouter(model:Model=geminiModel){
     const emit=(type:string,data:unknown)=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify({type,data})+"\n");};
     let client:Awaited<ReturnType<typeof connectCommerce>>|undefined;
     try{
-      const profile=await prisma.profile.findUniqueOrThrow({where:{userId},select:{city:true,diet:true,allergens:true,budget:true}});
-      const recent=await prisma.order.findMany({where:{userId,status:"DELIVERED"},orderBy:{createdAt:"desc"},take:5,select:{items:{select:{name:true,quantity:true}},restaurant:{select:{name:true}}}});
-      client=await connectCommerce(req.socket.localPort!,req.get("Authorization")!);
-      await runTurn({session,message:body.message,approvalId:body.approval_id,client,model,emit,context:{profile,recent_delivered_orders:recent},approveExtra:id=>approveExtra(userId,id),signal:controller.signal});
-      emit("done",null);
-    }catch(e){
+      
+const dbStarted = performance.now();
+
+const [profile, recent] = await Promise.all([
+  prisma.profile.findUniqueOrThrow({
+    where: { userId },
+    select: {
+      city: true,
+      diet: true,
+      allergens: true,
+      budget: true
+    }
+  }),
+
+  prisma.order.findMany({
+    where: {
+      userId,
+      status: "DELIVERED"
+    },
+    orderBy: {
+      createdAt: "desc"
+    },
+    take: 5,
+    select: {
+      items: {
+        select: {
+          name: true,
+          quantity: true
+        }
+      },
+      restaurant: {
+        select: {
+          name: true
+        }
+      }
+    }
+  })
+]);
+
+console.log(
+  `[Perf] Context database reads: ${Math.round(
+    performance.now() - dbStarted
+  )}ms`
+);
+
+client = lazyCommerce(
+  req.socket.localPort!,
+  req.get("Authorization")!
+);
+
+await runTurn({
+  session,
+  message: body.message,
+  approvalId: body.approval_id,
+  client,
+  model,
+  emit,
+  context: {
+    profile,
+    recent_delivered_orders: recent
+  },
+  approveExtra: id => approveExtra(userId, id),
+  signal: controller.signal
+});
+
+emit("done", null);
+
+    }
+    catch(e){
       // Do not expose arbitrary provider payloads, credentials or DB exceptions.
       session.pending=undefined;emit("preview_clear",null);
       const msg=e instanceof Error&&/^(Set GEMINI_API_KEY|Invalid GEMINI_MODEL|Gemini request failed|Gemini response did not finish|Gemini stream returned)/.test(e.message)?e.message:"Genie could not finish this request. Check the cart or orders before retrying.";
@@ -51,6 +115,7 @@ export function genieRouter(model:Model=geminiModel){
     session.busy=false;
     session.updated=Date.now();
     busyUsers.delete(userId);
+    console.log(`[Perf] Total chat request: ${Math.round(performance.now() - requestStarted)}ms`);
 
     if(!res.destroyed&&!res.writableEnded){
       res.end();
