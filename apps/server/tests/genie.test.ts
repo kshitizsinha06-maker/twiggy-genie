@@ -6,6 +6,8 @@ import {createApp} from "../src/app";
 import {prisma} from "../src/db";
 import {explicitConstraints,constrainArgs} from "../src/genie/constraints";
 import {geminiModel,type Model,type Part} from "../src/genie/model";
+import {newSession,runTurn} from "../src/genie/agent";
+import type {CommerceClient,Data} from "../src/genie/mcp-client";
 
 type Event={type:string;data:any};
 let server:Server,base:string;
@@ -50,7 +52,7 @@ const scripted: Model = async (input, onText) => {
                   : 1
               }
             }
-          }]
+          }, { functionCall: { name: "preview_order", args: {} } }]
         : [{ text: "No matching dishes." }];
     }
 
@@ -153,10 +155,13 @@ async function chat(
 
   assert.equal(r.status, 200);
 
-  const events = (await r.text())
-    .trim()
-    .split("\n")
-    .map(l => JSON.parse(l)) as Event[];
+  const raw = await r.text();
+  assert.ok(raw.trim(), "Expected a nonempty NDJSON response");
+  
+const events = raw
+  .trim()
+  .split("\n")
+  .map(line => JSON.parse(line)) as Event[];
 
   assert.ok(
     events.some(e => e.type === "done"),
@@ -183,7 +188,7 @@ test("Genie streams MCP calls, exact preview and requires a later user yes",asyn
   const u=await user();
   const e=await chat(u,"order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian");
   const p=get(e,"preview");assert.ok(p);assert.ok(p.total<=300&&p.eta_minutes<=30);assert.ok(p.items.every((d:any)=>d.veg_type==="veg"&&!d.allergens.includes("peanut")&&d.spice_level>=4));
-  assert.ok(e.some(x=>x.type==="tool_start"&&x.data.name==="search_restaurants"));assert.ok(get(e,"metrics").tool_calls>=3);
+  assert.ok(e.some(x=>x.type==="tool_start"&&x.data.name==="search_restaurants"));assert.ok(get(e,"metrics").tool_calls>=3);assert.equal(get(e,"metrics").model_calls,2);
   assert.equal(await prisma.order.count({where:{userId:u.id}}),0);
   const other={...u,conversation:randomUUID()};assert.equal(get(await chat(other,"yes",p.approval_id),"order"),undefined);
   assert.equal(get(await chat(u,"yes",randomUUID()),"order"),undefined);
@@ -204,7 +209,7 @@ test("model cannot purchase; ambiguous requests get one question and no cart mut
 test("multi-turn quantity changes invalidate previous preview",async()=>{
   const u=await user({budget:2000});
   const p=get(await chat(u,"order a vegetarian lunch"),"preview");assert.ok(p);
-  const next=get(await chat(u,"make it two"),"preview");assert.ok(next);assert.equal(next.items[0].quantity,2);assert.notEqual(next.confirmation_id,p.confirmation_id);
+  const changed=await chat(u,"make it two");assert.equal(get(changed,"metrics").model_calls,0);const next=get(changed,"preview");assert.ok(next);assert.equal(next.items[0].quantity,2);assert.notEqual(next.confirmation_id,p.confirmation_id);
   assert.equal(get(await chat(u,"yes",p.approval_id),"order"),undefined);
   assert.ok(get(await chat(u,"yes",next.approval_id),"order"));
 });
@@ -354,4 +359,177 @@ test("explicit recommendation does not mutate the cart", async () => {
     }),
     0
   );
+});
+
+// Phase 3: deterministic agent tests; no network or real model requests.
+// Use independent mock carts and sessions for every test.
+function perfHarness(initial: Array<{id:string;quantity:number}> = []) {
+  const session = newSession();
+  const trace: Array<{name:string;args:Data}> = [];
+  const events: Event[] = [];
+  const cartId = randomUUID();
+  const restaurant = {
+    id:"R001", restaurant_id:"R001", name:"Test restaurant", city:"Bengaluru",
+    cuisine:"Indian", rating:4.5, is_open:true, open_hours:"09:00-22:00", price_band:2
+  };
+  const dishes = ["D0001","D0002"].map((id,i) => ({
+    id,dish_id:id,restaurant_id:restaurant.id,name:["Rice","Dal"][i]!,
+    veg_type:"veg",jain_friendly:true,spice_level:2,allergens:[],price:100,
+    prep_minutes:10,rating:4.5,distance_km:1,travel_minutes:3,eta_minutes:13
+  }));
+  const lines = new Map(initial.map(i=>[i.id,{quantity:i.quantity,cart_item_id:randomUUID()}]));
+  let version = 0;
+  const summary = () => {
+    const items = dishes.flatMap(d=>{
+      const line=lines.get(d.id);
+      return line?[{...d,...line,line_total:d.price*line.quantity}]:[];
+    });
+    const total=items.reduce((n,i)=>n+i.line_total,0);
+    return {
+      cart_id:cartId,version,restaurant:items.length?restaurant:null,items,
+      subtotal:total,delivery_fee:0,total,eta_minutes:items.length?13:0,currency:"INR",
+      constraints:{allergens:[]},default_budget:500,approval_reasons:[],
+      requires_additional_approval:false,violations:[],allergen_notice:"Listed allergens only."
+    };
+  };
+  const client: CommerceClient = {
+    async tools(){
+      return ["search_restaurants","get_menu","view_cart","add_to_cart","update_cart_item",
+        "remove_from_cart","replace_cart_item","preview_order","place_order"].map(name=>({
+          name,inputSchema:{type:"object" as const}
+        }));
+    },
+    async call(name,args={}){
+      trace.push({name,args});
+      if(name==="search_restaurants")
+        return {ok:true,data:{restaurants:[{...restaurant,matching_dishes:dishes}]}};
+      if(name==="get_menu")return {ok:true,data:{restaurant,dishes}};
+      if(name==="view_cart")return {ok:true,data:summary()};
+      if(name==="add_to_cart"||name==="update_cart_item"){
+        const id=String(args.dish_id);
+        if(!dishes.some(d=>d.id===id))return {ok:false,data:{error:{code:"DISH_NOT_FOUND",message:"Dish not found"}}};
+        const old=lines.get(id);
+        const count=Number(args.quantity??1)+(name==="add_to_cart"?(old?.quantity??0):0);
+        lines.set(id,{quantity:count,cart_item_id:old?.cart_item_id??randomUUID()});version++;
+        return {ok:true,data:summary()};
+      }
+      if(name==="preview_order")return {ok:true,data:{...summary(),
+        confirmation_id:randomUUID(),expires_at:new Date(Date.now()+300000).toISOString(),confirmation_required:true}};
+      assert.fail("Unexpected real tool execution: "+name);
+    },
+    async close(){}
+  };
+  const run=async(message:string,rounds:Part[][]=[])=>{
+    let index=0;
+    const model:Model=async(input,onText)=>{
+      if(index>=rounds.length)assert.fail("Unexpected extra model round");
+      const parts=rounds[index++]!;
+      for(const p of parts)if(p.text)onText(p.text);
+      return {parts,inputTokens:100,outputTokens:20};
+    };
+    await runTurn({session,message,client,model,emit:(type,data)=>events.push({type,data}),
+      context:{},approveExtra:async()=>assert.fail("Unexpected approval")});
+    return events;
+  };
+  return {session,trace,events,run,summary};
+}
+const fn=(name:string,args:Data={}):Part=>({functionCall:{name,args}});
+
+test("performance: final add and preview can finish in two model rounds",async()=>{
+  const h=perfHarness();
+  await h.run("order rice",[
+    [fn("search_restaurants",{dish_name:"Rice"})],
+    [fn("add_to_cart",{dish_id:"D0001",quantity:1}),fn("preview_order")]
+  ]);
+  assert.deepEqual(h.trace.map(t=>t.name),["view_cart","search_restaurants","add_to_cart","preview_order"]);
+  assert.equal(get(h.events,"metrics").model_calls,2);
+  assert.equal(get(h.events,"preview").items[0].quantity,1);
+  assert.equal(get(h.events,"order"),undefined);
+});
+
+test("performance: identical effective searches are cached only for this turn",async()=>{
+  const h=perfHarness();
+  await h.run("recommend rice",[
+    [fn("search_restaurants",{dish_name:"Rice",limit:5}),fn("search_restaurants",{limit:5,dish_name:"Rice"})],
+    [{text:"Rice is available."}]
+  ]);
+  assert.equal(h.trace.filter(t=>t.name==="search_restaurants").length,1);
+  assert.equal(get(h.events,"metrics").cached_reads,1);
+  assert.equal(get(h.events,"metrics").tool_calls,2);
+  await h.run("recommend rice",[
+    [fn("search_restaurants",{dish_name:"Rice",limit:5})],
+    [{text:"Rice is available."}]
+  ]);
+  assert.equal(h.trace.filter(t=>t.name==="search_restaurants").length,2);
+  assert.equal(get(h.events,"metrics").cached_reads,0);
+});
+
+test("performance: duplicate successful additions cannot increase quantity again in the same turn",async()=>{
+  const h=perfHarness();
+  await h.run("order one rice",[
+    [fn("add_to_cart",{dish_id:"D0001",quantity:1})],
+    [fn("add_to_cart",{dish_id:"D0001",quantity:2}),fn("preview_order")],
+    [{text:"Please review your draft."}]
+  ]);
+  assert.equal(h.trace.filter(t=>t.name==="add_to_cart").length,1);
+  assert.equal(h.summary().items[0]?.quantity,1);
+  assert.equal(get(h.events,"metrics").duplicate_adds_blocked,1);
+  assert.equal(get(h.events,"preview"),undefined);
+  assert.equal(h.trace.some(t=>t.name==="preview_order"),false);
+});
+
+test("performance: failed item in a batch prevents preview of the partial draft",async()=>{
+  const h=perfHarness();
+  await h.run("order rice and dal",[
+    [fn("add_to_cart",{dish_id:"D0001",quantity:1}),fn("add_to_cart",{dish_id:"D9999",quantity:1}),fn("preview_order")],
+    [{text:"One item could not be added."}]
+  ]);
+  assert.equal(h.summary().items.length,1);
+  assert.equal(h.trace.some(t=>t.name==="preview_order"),false);
+  assert.equal(get(h.events,"preview"),undefined);
+});
+
+test("performance: premature preview is not executed or followed by a silent partial preview",async()=>{
+  const h=perfHarness();
+  await h.run("order rice and dal",[
+    [fn("preview_order"),fn("add_to_cart",{dish_id:"D0001",quantity:1}),fn("add_to_cart",{dish_id:"D0002",quantity:1})],
+    [{text:"Review your draft."}]
+  ]);
+  assert.equal(h.summary().items.length,2);
+  assert.equal(h.trace.some(t=>t.name==="preview_order"),false);
+  assert.equal(get(h.events,"preview"),undefined);
+});
+
+test("performance: a model cannot mutate a recommendation-only cart or create a preview",async()=>{
+  const h=perfHarness([{id:"D0001",quantity:1}]);
+  const before=h.summary();
+  await h.run("recommend gluten free options under 200",[
+    [fn("add_to_cart",{dish_id:"D0001",quantity:1}),fn("preview_order")],
+    [{text:"Here are some options."}]
+  ]);
+  assert.deepEqual(h.trace.map(t=>t.name),["view_cart"]);
+  assert.deepEqual(h.summary(),before);
+  assert.deepEqual(h.session.constraints,{});
+  assert.equal(get(h.events,"preview"),undefined);
+  assert.equal(get(h.events,"order"),undefined);
+});
+
+test("performance: unambiguous quantity changes need no model; multi-item carts clarify",async()=>{
+  const single=perfHarness([{id:"D0001",quantity:1}]);
+  await single.run("make it two");
+  assert.deepEqual(single.trace.map(t=>t.name),["view_cart","update_cart_item","preview_order"]);
+  assert.equal(get(single.events,"preview").items[0].quantity,2);
+  assert.equal(get(single.events,"metrics").model_calls,0);
+  const multiple=perfHarness([{id:"D0001",quantity:1},{id:"D0002",quantity:1}]);
+  await multiple.run("make it two");
+  assert.deepEqual(multiple.trace.map(t=>t.name),["view_cart"]);
+  assert.match(get(multiple.events,"text"),/which dish/i);
+  assert.equal(get(multiple.events,"preview"),undefined);
+});
+
+test("performance: failed provider calls still emit model timing",async()=>{
+  const h=perfHarness();
+  await assert.rejects(h.run("order rice"),/Unexpected extra model round/);
+  assert.equal(get(h.events,"metrics").model_calls,1);
+  assert.ok(get(h.events,"metrics").model_time_ms>=0);
 });
