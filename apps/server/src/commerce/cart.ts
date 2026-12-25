@@ -1,5 +1,4 @@
 import {Prisma,type Profile} from "@prisma/client";
-import {prisma} from "../db";
 import {loadProfile,withUserLock,type Tx} from "./database";
 import {assertDish,dishViolation,mergeConstraints} from "./guardrails";
 import {fail} from "./errors";
@@ -7,13 +6,38 @@ import {deliveryEstimate} from "./eta";
 import {publicDish,publicRestaurant} from "./restaurants";
 import type {Constraints} from "./schemas";
 
-export async function loadCart(db:Tx,userId:string){
-  const cart=await db.cart.findUnique({where:{userId},include:{
-    items:{include:{dish:{include:{restaurant:true}}},orderBy:{dishId:"asc"}}
-  }});
-  if(!cart)fail("CART_NOT_FOUND","Cart not found",404);
+
+const cartInclude = {
+  items: {
+    include: {
+      dish: {
+        include: {
+          restaurant: true
+        }
+      }
+    },
+    orderBy: {
+      dishId: "asc"
+    }
+  }
+} satisfies Prisma.CartInclude;
+
+export async function loadCart(
+  db: Tx,
+  userId: string
+) {
+  const cart = await db.cart.findUnique({
+    where: { userId },
+    include: cartInclude
+  });
+
+  if (!cart) {
+    fail("CART_NOT_FOUND", "Cart not found", 404);
+  }
+
   return cart;
 }
+
 export type FullCart=Awaited<ReturnType<typeof loadCart>>;
 export function cartSummary(profile:Profile,cart:FullCart,c:Constraints=mergeConstraints(cart.constraints)){
   const items=cart.items.map(i=>({cart_item_id:i.id,...publicDish(i.dish,i.dish.restaurant,profile),quantity:i.quantity,line_total:i.dish.price*i.quantity}));
@@ -45,9 +69,28 @@ async function getDish(tx:Tx,id:string){
   if(!d)fail("DISH_NOT_FOUND","Dish not found",404);
   return d;
 }
-async function bump(tx:Tx,cart:FullCart,c:Constraints,restaurantId:string|null){
-  await tx.cart.update({where:{id:cart.id},data:{version:{increment:1},restaurantId,constraints:c as Prisma.InputJsonObject}});
+
+async function bump(
+  tx: Tx,
+  cart: FullCart,
+  c: Constraints,
+  restaurantId: string | null
+): Promise<FullCart> {
+  return tx.cart.update({
+    where: {
+      id: cart.id
+    },
+    data: {
+      version: {
+        increment: 1
+      },
+      restaurantId,
+      constraints: c as Prisma.InputJsonObject
+    },
+    include: cartInclude
+  });
 }
+
 export async function viewCart(userId:string){
   return withUserLock(userId,async tx=>cartSummary(await loadProfile(tx,userId),await loadCart(tx,userId)));
 }
@@ -61,8 +104,14 @@ export async function addToCart(userId:string,dishId:string,quantity:number,extr
     const next=(existing?.quantity??0)+quantity;
     if(next>100)fail("QUANTITY_LIMIT","Maximum quantity per dish is 100",400);
     await tx.cartItem.upsert({where:{cartId_dishId:{cartId:cart.id,dishId}},create:{cartId:cart.id,dishId,quantity:next},update:{quantity:next}});
-    await bump(tx,cart,c,dish.restaurant_id);
-    return assertCart(p,await loadCart(tx,userId),c);
+    const updatedCart = await bump(
+  tx,
+  cart,
+  c,
+  dish.restaurant_id
+);
+
+return assertCart(p, updatedCart, c);
   });
 }
 export async function changeQuantity(userId:string,dishId:string,quantity:number,extra?:Constraints){
@@ -72,8 +121,14 @@ export async function changeQuantity(userId:string,dishId:string,quantity:number
     if(!item)fail("CART_ITEM_NOT_FOUND","Dish is not in your cart",404);
     const c=mergeConstraints(cart.constraints,extra);
     await tx.cartItem.update({where:{id:item.id},data:{quantity}});
-    await bump(tx,cart,c,cart.restaurantId);
-    return assertCart(p,await loadCart(tx,userId),c);
+    const updatedCart = await bump(
+  tx,
+  cart,
+  c,
+  cart.restaurantId
+);
+
+return assertCart(p, updatedCart, c);
   });
 }
 export async function replaceItem(userId:string,oldId:string,newId:string,quantity?:number,extra?:Constraints){
@@ -94,8 +149,14 @@ export async function replaceItem(userId:string,oldId:string,newId:string,quanti
     if(next>100)fail("QUANTITY_LIMIT","Maximum quantity per dish is 100",400);
     await tx.cartItem.delete({where:{id:item.id}});
     await tx.cartItem.upsert({where:{cartId_dishId:{cartId:cart.id,dishId:newId}},create:{cartId:cart.id,dishId:newId,quantity:next},update:{quantity:next}});
-    await bump(tx,cart,c,dish.restaurant_id);
-    return assertCart(p,await loadCart(tx,userId),c);
+    const updatedCart = await bump(
+  tx,
+  cart,
+  c,
+  dish.restaurant_id
+);
+
+return assertCart(p, updatedCart, c);
   });
 }
 export async function removeItem(userId:string,dishId:string){
@@ -104,15 +165,43 @@ export async function removeItem(userId:string,dishId:string){
     const item=cart.items.find(i=>i.dishId===dishId);
     if(!item)fail("CART_ITEM_NOT_FOUND","Dish is not in your cart",404);
     await tx.cartItem.delete({where:{id:item.id}});
-    await bump(tx,cart,cart.items.length===1?{}:mergeConstraints(cart.constraints),cart.items.length===1?null:cart.restaurantId);
-    return cartSummary(p,await loadCart(tx,userId));
+    const updatedCart = await bump(
+  tx,
+  cart,
+  cart.items.length === 1
+    ? {}
+    : mergeConstraints(cart.constraints),
+  cart.items.length === 1
+    ? null
+    : cart.restaurantId
+);
+
+return cartSummary(p, updatedCart);
   });
 }
-export async function clearCart(userId:string){
-  return withUserLock(userId,async tx=>{
-    const p=await loadProfile(tx,userId),cart=await loadCart(tx,userId);
-    await tx.cartItem.deleteMany({where:{cartId:cart.id}});
-    await bump(tx,cart,{},null);
-    return cartSummary(p,await loadCart(tx,userId));
+
+export async function clearCart(userId: string) {
+  return withUserLock(userId, async tx => {
+    const p = await loadProfile(tx, userId);
+    const cart = await loadCart(tx, userId);
+
+    const updatedCart = await tx.cart.update({
+      where: {
+        id: cart.id
+      },
+      data: {
+        items: {
+          deleteMany: {}
+        },
+        restaurantId: null,
+        constraints: {} as Prisma.InputJsonObject,
+        version: {
+          increment: 1
+        }
+      },
+      include: cartInclude
+    });
+
+    return cartSummary(p, updatedCart);
   });
 }

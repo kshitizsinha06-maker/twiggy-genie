@@ -16,24 +16,73 @@ function snapshot(profile:Profile,cart:FullCart,c:Constraints){
   const digest=createHash("sha256").update(JSON.stringify(payload)).digest("hex");
   return {summary,digest};
 }
-export async function previewOrder(userId:string,extra?:Constraints){
-  return withUserLock(userId,async tx=>{
-    const p=await loadProfile(tx,userId);
-    let cart=await loadCart(tx,userId);
-    const c=mergeConstraints(cart.constraints,extra);
-    assertCart(p,cart,c);
-    // Persist new request restrictions and invalidate earlier previews.
-    if(JSON.stringify(c)!==JSON.stringify(mergeConstraints(cart.constraints))){
-      await tx.cart.update({where:{id:cart.id},data:{constraints:c as Prisma.InputJsonObject,version:{increment:1}}});
-      cart=await loadCart(tx,userId);
+
+export async function previewOrder(
+  userId: string,
+  extra?: Constraints
+) {
+  return withUserLock(userId, async tx => {
+    const p = await loadProfile(tx, userId);
+
+    let cart = await loadCart(tx, userId);
+
+    const existing = mergeConstraints(
+      cart.constraints
+    );
+
+    const c = mergeConstraints(
+      cart.constraints,
+      extra
+    );
+
+    // Persist new restrictions and invalidate older
+    // previews when the cart constraints change.
+    if (
+      JSON.stringify(c) !== JSON.stringify(existing)
+    ) {
+      const updated = await tx.cart.update({
+        where: {
+          id: cart.id
+        },
+        data: {
+          constraints: c as Prisma.InputJsonObject,
+          version: {
+            increment: 1
+          }
+        }
+      });
+
+      // Only metadata changed. Cart items remain
+      // unchanged inside the locked transaction.
+      cart = {
+        ...cart,
+        ...updated
+      };
     }
-    const {summary,digest}=snapshot(p,cart,c);
-    const confirmation=await tx.confirmation.create({data:{
-      userId,cartId:cart.id,cartVersion:cart.version,total:summary.total,
-      snapshot:{digest,summary} as unknown as Prisma.InputJsonObject,
-      expiresAt:new Date(Date.now()+TTL_MS)
-    }});
-    return {...summary,confirmation_id:confirmation.id,expires_at:confirmation.expiresAt,confirmation_required:true};
+
+    // Validates the cart and calculates its digest.
+    const { summary, digest } = snapshot(p, cart, c);
+
+    const confirmation = await tx.confirmation.create({
+      data: {
+        userId,
+        cartId: cart.id,
+        cartVersion: cart.version,
+        total: summary.total,
+        snapshot: {
+          digest,
+          summary
+        } as unknown as Prisma.InputJsonObject,
+        expiresAt: new Date(Date.now() + TTL_MS)
+      }
+    });
+
+    return {
+      ...summary,
+      confirmation_id: confirmation.id,
+      expires_at: confirmation.expiresAt,
+      confirmation_required: true
+    };
   });
 }
 async function validateConfirmation(tx:Tx,userId:string,id:string){
@@ -74,8 +123,21 @@ export async function placeOrder(userId:string,id:string){
       items:{create:cart.items.map(i=>({dishId:i.dishId,name:i.dish.name,unitPrice:i.dish.price,quantity:i.quantity,diet:i.dish.veg_type,
         allergens:[...new Set([...i.dish.allergens,...(i.dish.veg_type==="egg"?["egg"]:[])])].sort(),jainFriendly:i.dish.jain_friendly}))}
     },include:{items:true}});
-    await tx.cartItem.deleteMany({where:{cartId:cart.id}});
-    await tx.cart.update({where:{id:cart.id},data:{restaurantId:null,constraints:Prisma.DbNull,version:{increment:1}}});
+    await tx.cart.update({
+  where: {
+    id: cart.id
+  },
+  data: {
+    items: {
+      deleteMany: {}
+    },
+    restaurantId: null,
+    constraints: Prisma.DbNull,
+    version: {
+      increment: 1
+    }
+  }
+});
     return {kind:"placed" as const,order:{...order,order_id:order.id}};
   });
 }
