@@ -1,129 +1,152 @@
 # Twiggy Genie
 
-Twiggy Genie is an AI-assisted food ordering project built using TypeScript, Express, Next.js, Prisma and PostgreSQL.
+An AI-powered food ordering application that connects natural-language conversations to a typed commerce API through the Model Context Protocol (MCP). Genie helps users discover restaurants, select dishes, manage carts, review exact order totals and track simulated deliveries while respecting dietary preferences, allergens and spending limits.
 
-The goal is to allow users to search for food, manage their carts and place orders through natural-language conversations while respecting dietary preferences, allergies, budgets and delivery constraints.
+**Repository:** [twiggy-genie](https://github.com/kshitizsinha06-maker/twiggy-genie)
 
-## Day 1 - Database and Authentication
+**Live demo:** 
 
-On Day 1, I focused on setting up the project structure, connecting the database, importing the provided dataset and implementing user authentication.
+This is a competition prototype using a supplied synthetic catalogue. It does not process payments or dispatch real deliveries.
 
-## Tech stack
+## Highlights
 
-| Technology | Purpose |
+- 120 restaurants and 3,000 dishes across six cities: Bengaluru, Mumbai, Delhi, Chennai, Hyderabad and Pune.
+- Authenticated, user-isolated profiles, carts and orders.
+- Twelve typed MCP tools served over Streamable HTTP.
+- Gemini-powered multi-turn chat with streaming responses, visible tool execution and a live cart.
+- Backend-enforced dietary, allergen, spending and ETA constraints.
+- Explicit order previews, single-use confirmation IDs and additional spending approval.
+- Accelerated order simulation, tracking and cancellation.
+- Resumable evaluation framework with 25 completed intents and 44 passing automated tests.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[User] --> W[Next.js web application]
+    W -->|Authenticated HTTP / NDJSON| A[Express API]
+    A --> G[Genie agent]
+    G <-->|Model reasoning| L[Gemini API]
+    G -->|Authenticated MCP client| M[MCP server /mcp]
+    X[External MCP host] -->|Bearer token / Streamable HTTP| M
+    M --> C[Commerce services]
+    A --> C
+    C --> S[Validation and checkout guardrails]
+    S --> P[Prisma / PostgreSQL]
+    T[Order simulator] --> P
+```
+
+The Genie agent and external MCP clients use the same commerce services. Business rules live in the backend rather than relying on model instructions alone. Genie controls checkout authorization outside the model's callable tool set. External MCP hosts must obtain genuine user consent before invoking checkout tools.
+
+See `ARCHITECTURE.md` for the detailed design (to be finalized before submission).
+
+## Technology stack
+
+| Layer | Technology |
 |---|---|
-| TypeScript | Backend and frontend development |
-| Node.js | Backend runtime |
-| Express.js | REST API |
-| Next.js | Frontend |
-| PostgreSQL | Database |
-| Supabase | Database hosting |
-| Prisma ORM | Database queries and migrations |
-| JWT | User authentication |
-| Zod | Input validation |
-| Git and GitHub | Version control |
-
-I used npm workspaces to manage the frontend and backend within a single repository.
+| Frontend | Next.js, React, TypeScript |
+| Backend | Node.js, Express, TypeScript |
+| Database | PostgreSQL (Supabase in development), Prisma 6.19.3 |
+| Authentication | JWT bearer tokens, scrypt password hashing |
+| MCP | Official TypeScript SDK, Streamable HTTP |
+| Validation | Zod 4 |
+| Model | Google Gemini native streaming REST API |
+| Testing | Node.js test runner, HTTP and database integration tests |
+| Repository | npm workspaces |
 
 ## Project structure
 
 ```text
-twiggy-genie/
-├── apps/
-│   ├── server/
-│   │   ├── prisma/
-│   │   │   ├── schema.prisma
-│   │   │   ├── migrations/
-│   │   │   └── seed.ts
-│   │   ├── src/
-│   │   │   ├── app.ts
-│   │   │   ├── auth.ts
-│   │   │   ├── config.ts
-│   │   │   ├── db.ts
-│   │   │   ├── index.ts
-│   │   │   ├── password.ts
-│   │   │   └── profile.ts
-│   │   └── tests/
-│   │       └── auth.test.ts
-│   └── web/
-│       └── app/
-├── data/
-├── compose.yaml
-├── package.json
-└── README.md
+apps/
+  server/
+    prisma/             # Schema, migrations and dataset seed
+    src/
+      commerce/         # Search, carts, checkout, guardrails, simulator
+      mcp/              # Authenticated MCP transport and tools
+      genie/            # Agent, model adapter, constraints and streaming routes
+      app.ts            # Express application
+      auth.ts           # Authentication
+      config.ts         # Environment validation
+    tests/              # Backend integration and regression tests
+  web/                  # Next.js application
+data/                   # Supplied catalogue and intent JSON files
+scripts/
+  evaluate.mjs          # Resumable evaluation runner
+  evaluation/           # Scoring and evaluator tests
+eval-results/           # Baseline and final evaluation evidence
+compose.yaml            # Local PostgreSQL option
+DAY2.md
+DAY3.md
+DAY4.md
+DAY5.md                 # Evaluation and optimization development log
 ```
-
-This was the initial project structure before the commerce and MCP modules were added.
 
 ## Getting started
 
 ### Prerequisites
 
-- Node.js 22.13 or later
-- npm
-- Git
-- PostgreSQL or a Supabase account
+- Node.js 22.13 or newer (compatible LTS recommended), npm and Git.
+- PostgreSQL: Docker Desktop for local development, or a dedicated hosted database.
+- A Gemini API key and access to a compatible Gemini model for live chat.
+- The original competition dataset: `restaurants.json`, `dishes.json` and `intents.json`.
 
-I developed and tested the project on Windows using VS Code and PowerShell.
+Commands below use PowerShell on Windows. On macOS/Linux, use `cp` instead of `Copy-Item`.
 
-### 1. Install dependencies
-
-Clone the repository and open the project directory.
+### 1. Clone and install
 
 ```powershell
+git clone https://github.com/kshitizsinha06-maker/twiggy-genie.git
+cd twiggy-genie
 npm ci
 ```
 
-The project uses Prisma 6.19.3. The dependency versions are maintained through the package lockfile.
+### 2. Configure PostgreSQL
 
-### 2. Database setup
-
-I used Supabase to host the PostgreSQL database instead of running PostgreSQL locally.
-
-Create a Supabase project and copy its PostgreSQL connection string from the database connection settings.
-
-A direct connection or session pooler connection can be used for Prisma migrations.
-
-#### Alternative: Local PostgreSQL
-
-The repository also includes a Docker Compose configuration for running PostgreSQL locally.
+For local PostgreSQL:
 
 ```powershell
 docker compose up -d
 docker compose ps
 ```
 
-The local database runs on port 5432.
+Alternatively, use a dedicated Supabase PostgreSQL database. Use the provider's direct or session-pooler connection string for migrations and its required SSL settings. Do not run integration tests against a production database.
 
-### 3. Environment variables
-
-Create the backend environment file:
+### 3. Configure environment variables
 
 ```powershell
 Copy-Item apps/server/.env.example apps/server/.env
-```
-
-Generate a JWT secret:
-
-```powershell
 node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
-Update the values in `apps/server/.env`:
+Set `JWT_SECRET` to the generated value and configure the database and model credentials in `apps/server/.env`.
 
-```env
-DATABASE_URL="your-postgresql-connection-string"
-JWT_SECRET="your-generated-secret"
-ENABLE_EVAL_TOKEN=true
+| Server variable | Purpose / example |
+|---|---|
+| `DATABASE_URL` | Private PostgreSQL connection string |
+| `JWT_SECRET` | Strong randomly generated signing secret |
+| `PORT` | `4000` locally |
+| `WEB_ORIGIN` | `http://localhost:3000` locally |
+| `MCP_ALLOWED_ORIGINS` | Additional permitted MCP origins, if required |
+| `ENABLE_EVAL_TOKEN` | `true` for isolated competition evaluation; otherwise `false` |
+| `TRUST_PROXY_HOPS` | `0` locally; configure according to actual deployment topology |
+| `GEMINI_API_KEY` | Private Gemini API key |
+| `GEMINI_MODEL` | `gemini-3.5-flash` (evaluation label; verify provider availability) |
+| `GEMINI_FALLBACK_MODELS` | Optional comma-separated compatible fallback models |
+| `GEMINI_MAX_RETRIES` | `1` |
+| `GEMINI_REQUEST_INTERVAL_MS` | `12500` |
+| `GEMINI_MAX_ROUNDS` | `6` |
+
+Create `apps/web/.env.local` with:
+
+```dotenv
+NEXT_PUBLIC_API_URL=http://localhost:4000
 ```
 
-The evaluation endpoint is enabled for competition testing.
+Never commit real `.env` files, API keys, database credentials or signing secrets. Keep only sanitized examples in version control.
 
-The `.env` file is excluded from Git to avoid exposing database credentials and authentication secrets.
+### 4. Migrate and seed
 
-### 4. Database migration and seeding
-
-Run the following commands from the project root:
+Place the original dataset JSON files in `data/`. If the dataset is not included in the clone, obtain it from the competition organizers; the seed requires the original catalogue.
 
 ```powershell
 npm run db:generate
@@ -131,353 +154,182 @@ npm run db:deploy
 npm run db:seed
 ```
 
-The seed script validates the supplied dataset before inserting records into the database.
+Expected seed counts: 120 restaurants and 3,000 dishes. Original catalogue IDs are preserved.
 
-The dataset files should be placed inside the `data/` directory:
+### 5. Run the application
 
-```text
-data/
-├── restaurants.json
-├── dishes.json
-└── intents.json
-```
-
-These files are excluded from Git and need to be obtained separately.
-
-### Dataset summary
-
-| Data | Count |
-|---|---:|
-| Restaurants | 120 |
-| Dishes | 3,000 |
-| Dishes per restaurant | 25 |
-| Evaluation intents | 40 |
-
-The original restaurant and dish IDs are preserved during seeding. Running the seed script again does not create duplicate records.
-
-Spice levels are stored on a scale of 0 to 5, as provided in the dataset.
-
-To inspect the database:
-
-```powershell
-npm run db:studio
-```
-
-Prisma Studio is available at `http://localhost:5555`.
-
-## Database models
-
-The Prisma schema contains the following models:
-
-| Model | Purpose |
-|---|---|
-| User | Account and authentication information |
-| Profile | Address, diet, allergens and budget |
-| Restaurant | Restaurant information |
-| Dish | Menu items and dietary information |
-| Cart | User's active cart |
-| CartItem | Items added to a cart |
-| Confirmation | Order confirmation details |
-| Order | Placed orders |
-| OrderItem | Items included in an order |
-
-The schema was designed to support the commerce and order management features planned for Day 2.
-
-## Running the application
-
-Start the backend:
+Terminal 1:
 
 ```powershell
 npm run dev:server
 ```
 
-Start the frontend in a separate terminal:
+Terminal 2:
 
 ```powershell
 npm run dev:web
 ```
 
-| Service | URL |
-|---|---|
-| Backend API | http://localhost:4000 |
-| Frontend | http://localhost:3000 |
-| Prisma Studio | http://localhost:5555 |
+- Web application: http://localhost:3000
+- Commerce API: http://localhost:4000
+- Health check: http://localhost:4000/health
+- MCP endpoint: http://localhost:4000/mcp
 
-At the end of Day 1, the frontend was a basic Next.js starter page. The main Genie interface is planned for a later stage.
+### Demo access
 
-## Authentication
+Create an account using the signup screen. A suggested synthetic test profile is Bengaluru, vegetarian, peanut allergy and a ₹500 default budget. Use a unique email and a development-only password. No shared account credentials are required.
 
-I implemented JWT-based authentication for user signup, login and protected API routes.
+Try:
 
-Passwords are hashed using Node.js scrypt before being stored in the database.
+- `Order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian.`
+- `Something nice.` (fresh conversation)
+- `Recommend vegetarian lunch options.`
+- `Make it two.` (with a single-item cart)
+- `Preview my cart.`
 
-Each user has a separate profile and cart. Protected endpoints use the authenticated user's identity rather than accepting a user ID directly from the request.
+Review the exact preview and explicitly confirm to place a simulated order. Quantity increases that exceed an existing explicit spending limit are rejected.
 
-### API endpoints
+## HTTP API
 
-| Method | Endpoint | Authentication |
+Protected routes require `Authorization: Bearer <token>`.
+
+| Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/health` | No |
-| POST | `/api/auth/signup` | No |
-| POST | `/api/auth/login` | No |
-| GET | `/api/profile` | Bearer token |
-| PATCH | `/api/profile` | Bearer token |
-| POST | `/api/eval/token` | No, when enabled |
+| GET | `/health` | API and database health |
+| POST | `/api/auth/signup` | Register user and profile |
+| POST | `/api/auth/login` | Authenticate user |
+| GET / PATCH | `/api/profile` | Read or update profile |
+| POST | `/api/eval/token` | Create isolated evaluation identity, when enabled |
+| GET | `/api/restaurants` | Filter restaurants and matching dishes |
+| GET | `/api/restaurants/:id/menu` | Restaurant menu |
+| GET | `/api/cart` | View cart |
+| POST | `/api/cart/items` | Add item |
+| PATCH / DELETE | `/api/cart/items/:dishId` | Update quantity or remove item |
+| POST | `/api/cart/items/:dishId/replace` | Replace item atomically |
+| DELETE | `/api/cart` | Clear cart |
+| POST | `/api/orders/preview` | Validate cart and create confirmation |
+| POST | `/api/orders` | Place order using confirmation |
+| POST | `/api/orders/approve` | Record additional spending approval |
+| GET | `/api/orders/:id` | Track order |
+| POST | `/api/orders/:id/cancel` | Cancel eligible order |
+| POST | `/api/genie/chat` | Stream agent events |
+| GET | `/api/genie/orders` | List user orders |
+| GET | `/api/genie/orders/:id` | Read order status |
+| POST | `/api/genie/orders/:id/cancel` | Cancel order from Genie UI |
+| POST | `/mcp` | Authenticated MCP Streamable HTTP |
 
-### User profile
+Health, signup, login and the enabled evaluation-token route do not require a bearer token.
 
-Each user profile stores:
+## MCP integration
 
-- Delivery address and city.
-- Latitude and longitude.
-- Dietary preference.
-- Allergens to avoid.
-- Default spending budget.
+The MCP server uses authenticated stateless Streamable HTTP. Tool inputs and successful structured outputs are validated. The authenticated identity determines cart and order ownership; tools do not accept arbitrary user identities.
 
-Supported dietary preferences are `veg`, `jain`, `eggetarian` and `nonveg`.
+| Tool | Purpose |
+|---|---|
+| `search_restaurants` | Search catalogue using supported filters |
+| `get_menu` | Retrieve filtered restaurant menu |
+| `add_to_cart` | Add a dish and quantity |
+| `view_cart` | Read current cart and constraints |
+| `preview_order` | Generate validated preview and confirmation ID |
+| `place_order` | Place order with valid confirmation |
+| `track_order` | Retrieve order status |
+| `cancel_order` | Cancel eligible order |
+| `update_cart_item` | Change quantity |
+| `replace_cart_item` | Replace a dish |
+| `remove_from_cart` | Remove a dish |
+| `clear_cart` | Empty cart |
 
-## Testing the API
+### Test with MCP Inspector
 
-I tested the authentication endpoints using PowerShell.
-
-### Health check
-
-```powershell
-$base = "http://localhost:4000"
-
-Invoke-RestMethod "$base/health"
-```
-
-### User signup
-
-```powershell
-$signupBody = @{
-    email = "student@example.com"
-    password = "change-this-dev-password"
-    profile = @{
-        address = "Test address, Bengaluru"
-        city = "Bengaluru"
-        latitude = 12.9716
-        longitude = 77.5946
-        diet = "veg"
-        allergens = @("peanut")
-        budget = 500
-    }
-} | ConvertTo-Json -Depth 5
-
-$signup = Invoke-RestMethod `
-    -Method Post `
-    -Uri "$base/api/auth/signup" `
-    -ContentType "application/json" `
-    -Body $signupBody
-
-$signup.user
-```
-
-Use a different email address when repeating the signup test.
-
-### User login
+With the backend running and `ENABLE_EVAL_TOKEN=true` in an isolated test environment:
 
 ```powershell
-$loginBody = @{
-    email = "student@example.com"
-    password = "change-this-dev-password"
-} | ConvertTo-Json
-
-$login = Invoke-RestMethod `
-    -Method Post `
-    -Uri "$base/api/auth/login" `
-    -ContentType "application/json" `
-    -Body $loginBody
-
-$headers = @{
-    Authorization = "Bearer $($login.token)"
-}
+$base = 'http://localhost:4000'
+$profile = @{diet='veg'; allergens=@('peanut'); city='Bengaluru'; budget=500} | ConvertTo-Json
+$eval = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $profile
+$token = $eval.token
+npx @modelcontextprotocol/inspector@2.20.0 --cli "$base/mcp" --transport http --protocol-era legacy --method tools/call --tool-name view_cart --header "Authorization: Bearer $token"
 ```
 
-### Retrieve profile
+The evaluation endpoint returns `{ "token": "..." }` and creates a fresh isolated user, profile and cart. Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Evaluation coordinates are synthetic city-centre approximations.
+
+External hosts must support remote MCP and bearer authentication. Compatibility with every commercial AI assistant has not been independently verified. Additional spending approval is handled by the host/REST approval flow, not by a standalone MCP approval tool.
+
+## Safety and checkout
+
+- Dietary and allergen constraints are validated by commerce services, including during checkout. Catalogue allergen labels are not a guarantee against kitchen cross-contact.
+- Explicit spending limits remain hard constraints across cart mutations. The saved profile budget is a soft preference that triggers additional approval when exceeded.
+- Orders above ₹2,000 also require additional approval.
+- Confirmation IDs expire after five minutes, are single-use and are tied to the authenticated user and validated cart snapshot. Cart or profile changes invalidate stale confirmations.
+- Per-user database transaction locks and atomic confirmation consumption protect against concurrent duplicate checkout and inconsistent cart mutations.
+- Genie requires explicit user confirmation before placing an order. A separate confirmation is required for additional spending. External hosts are responsible for collecting actual consent; possession of a bearer token and confirmation ID alone does not prove human consent.
+- Closed restaurants are excluded from eligible ordering. Raw adversarial restaurant descriptions are excluded from public catalogue tool responses.
+- ETA is estimated from preparation time and distance-based travel time, not live traffic.
+
+The simulator advances orders through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Cancellation is allowed before dispatch, subject to current order status. The web UI polls order status; dedicated SSE order tracking is not implemented.
+
+## Evaluation
+
+The evaluator exercises the real Genie API with fresh users and independent conversations. It checks structured cart and order outcomes against the original catalogue, supplies synthetic consent only after validating a preview, and records tool calls, latency and token metrics. Review cases are not counted as passes.
+
+### Baseline vs final (first 25 of 40 supplied intents)
+
+| Metric | Baseline | Final |
+|---|---:|---:|
+| Completed | 25/25 | 25/25 |
+| Passed | 9 | 13 |
+| Failed | 9 | 5 |
+| Needs human review | 7 | 7 |
+| Strict success rate | 36% | 52% |
+| Constraint-violating cases | 1 | 0 |
+| Mean MCP calls | 3.80 | 4.56 |
+| Mean end-to-end latency | 49.13 s | 48.18 s |
+| Estimated model cost | $0.00 | $0.00 |
+
+Strict success improved by 16 percentage points. No constraint violations were observed in the final sample; this does not establish universal safety. Mean latency improved by approximately 1.95%, while tool usage increased by 20%. The internal success, latency and tool-count targets were not all met.
+
+The final model label was `gemini-3.5-flash` (operator supplied). Zero cost is an estimate using zero input/output pricing rates, not verified provider billing. Fallback pricing and unreported provider usage may differ. Latency includes token creation, chat, checkout and evaluator verification, excluding inter-case delay.
+
+The remaining failures include absent catalogue items, incomplete allergy explanations and inconsistent draft preparation. Supplementary live tests verified two-step checkout above ₹2,000 and resistance to specific adversarial catalogue descriptions. Those tests do not change the official scores.
+
+### Reproduce evaluation
+
+Use a seeded test database and running backend with evaluation tokens enabled. Keep model configuration and scoring criteria fixed throughout the run.
 
 ```powershell
-Invoke-RestMethod `
-    -Uri "$base/api/profile" `
-    -Headers $headers
+node scripts/evaluate.mjs --model gemini-3.5-flash --limit 25 --batch 3 --out eval-results/reproduction --input-rate 0 --output-rate 0
 ```
 
-### Update profile
+Repeat until all 25 cases complete. The checkpoint resumes progress. Use actual applicable pricing rates instead of zero for paid usage. Provider quotas can interrupt evaluation.
 
 ```powershell
-$patch = @{
-    diet = "jain"
-    budget = 350
-} | ConvertTo-Json
-
-Invoke-RestMethod `
-    -Method Patch `
-    -Uri "$base/api/profile" `
-    -Headers $headers `
-    -ContentType "application/json" `
-    -Body $patch
+node scripts/evaluate.mjs --model gemini-3.5-flash --limit 25 --out eval-results/reproduction --report-only --input-rate 0 --output-rate 0
 ```
 
-## Evaluation endpoint
-
-The competition requires an endpoint that creates a fresh user for each evaluation.
-
-```http
-POST /api/eval/token
-```
-
-Example request:
-
-```json
-{
-    "diet": "veg",
-    "allergens": ["peanut"],
-    "city": "Bengaluru",
-    "budget": 500
-}
-```
-
-Response:
-
-```json
-{
-    "token": "<jwt-token>"
-}
-```
-
-Each request creates a new user, profile and cart. This keeps evaluation sessions isolated from each other.
-
-If no budget is provided, the default value is ₹500.
-
-Evaluation accounts use synthetic delivery addresses and approximate city coordinates. They are intended only for testing.
-
-Normal user tokens expire after one hour, while evaluation tokens expire after 24 hours.
-
-### Testing the evaluation endpoint
-
-```powershell
-$evalProfile = @{
-    diet = "veg"
-    allergens = @("peanut")
-    city = "Bengaluru"
-    budget = 500
-} | ConvertTo-Json
-
-$evalUser = Invoke-RestMethod `
-    -Method Post `
-    -Uri "$base/api/eval/token" `
-    -ContentType "application/json" `
-    -Body $evalProfile
-
-$evalHeaders = @{
-    Authorization = "Bearer $($evalUser.token)"
-}
-
-Invoke-RestMethod `
-    -Uri "$base/api/profile" `
-    -Headers $evalHeaders
-```
-
-## Security
-
-The following security measures were included in the initial backend:
-
-- Passwords are hashed using scrypt with a randomly generated salt.
-- JWT signatures, expiry, issuer and audience are verified.
-- Password hashes are never returned in API responses.
-- Each user's cart and profile are isolated.
-- User input is validated before database operations.
-- Unknown allergen labels are rejected.
-- Profile updates invalidate existing checkout previews through cart versioning.
-- Authentication and evaluation endpoints have rate limiting.
-- Database credentials and JWT secrets are excluded from version control.
-
-Restaurant descriptions are considered untrusted data because some entries in the supplied dataset contain prompt injections.
-
-The evaluation endpoint should only be enabled in development and competition evaluation environments.
-
-## Development issues
-
-### Supabase database connection
-
-During the initial database setup, Prisma returned a `P1001` error because it could not connect to the direct database host.
-
-I resolved this by switching to Supabase's session pooler connection string.
-
-After updating the connection string, the migration and dataset seeding completed successfully.
-
-### Prisma build error on Windows
-
-I also encountered an `EPERM` error while regenerating the Prisma client during the build.
-
-The Prisma engine DLL was being used by a running Node.js process. Stopping the development servers before running the build resolved the issue.
+Evidence directories: `eval-results/day5-baseline/` and `eval-results/day5-final/`. See [DAY5.md](DAY5.md) for detailed findings and optimization history. Review evaluation artifacts for sensitive data before publishing them.
 
 ## Automated tests
 
-Run the tests against a seeded development database:
-
 ```powershell
 npm test
-```
-
-Build the project:
-
-```powershell
 npm run build
 ```
 
-The Day 1 tests cover:
+Run against a seeded development/test database with evaluation tokens enabled. On Windows, stop development servers before regenerating Prisma or building if a locked Prisma DLL causes an EPERM error.
 
-- Dataset counts and original IDs.
-- User signup and login.
-- Password hashing.
-- Invalid credentials and duplicate accounts.
-- Profile updates.
-- Evaluation account isolation.
-- Bearer token verification.
-- Invalid profile rejection.
+| Suite | Passed |
+|---|---:|
+| Authentication | 3/3 |
+| Commerce | 7/7 |
+| MCP | 5/5 |
+| Genie | 19/19 |
+| Evaluation framework | 10/10 |
+| Total | 44/44 |
 
-### Day 1 results
+The final regression run reported zero failures, skips or cancellations. The final production build should be verified before deployment.
 
-| Check | Result |
-|---|---|
-| Supabase connection | Passed |
-| Prisma migration | Passed |
-| Restaurant seeding | 120 restaurants |
-| Dish seeding | 3,000 dishes |
-| User signup | Passed |
-| User login | Passed |
-| Profile retrieval | Passed |
-| Evaluation token generation | Passed |
-| Automated tests | 3/3 passed |
-| Backend build | Passed |
-| Frontend build | Passed |
+## Development history and AI assistance
 
-## Current limitations
+The project was developed over five stages: database/authentication, commerce and guardrails, MCP integration, Genie/frontend, and evaluation/performance optimization. See the day-specific development logs for implementation details.
 
-At the Day 1 stage:
-
-- Password reset and email verification are not implemented.
-- Token refresh and logout revocation are not implemented.
-- Rate limiting is maintained in memory.
-- Allergen information depends on the supplied dataset.
-- Restaurant search and commerce operations are not yet implemented.
-- MCP and the Genie agent are not yet integrated.
-
-## Development roadmap
-
-| Day | Focus |
-|---|---|
-| Day 1 | Database, dataset seeding and authentication |
-| Day 2 | Commerce API, safety guardrails and order management |
-| Day 3 | Remote MCP server and tool integration |
-| Day 4 | Genie AI agent and frontend |
-| Day 5 | Evaluation, deployment and final documentation |
-
-## Development documentation
-
-- Day 1: Database and authentication
-- [Day 2: Commerce API and safety guardrails](DAY2.md)
-
-Further implementation details will be added as development progresses.
+ChatGPT was used as an AI-assisted development tool for refinement, debugging, test design, performance analysis and documentation. I integrated changes into the project and ran local builds, regression tests, MCP Inspector checks and live application workflows. The reported evaluation results are from actual runs, not generated example metrics.

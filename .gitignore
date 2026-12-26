@@ -9,3 +9,8 @@ coverage/
 data/*
 !data/.gitkeep
 *.log
+# Raw evaluation artifacts
+eval-results/**/checkpoint.json
+eval-results/**/checkpoint.json.tmp
+eval-results/**/results.json
+eval-results/day5/
