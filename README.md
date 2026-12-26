@@ -13,6 +13,10 @@ An AI-powered food ordering application that connects natural-language conversat
 | MCP Endpoint | https://twiggy-genie-7lwb.onrender.com/mcp |
 | Health Check | [API Health](https://twiggy-genie-7lwb.onrender.com/health) |
 
+Test Login Credentials:
+Email: test@gmail.com
+Password: test@123
+
 The frontend is deployed on Vercel, the Express backend
 on Render, and PostgreSQL on Supabase.
 
