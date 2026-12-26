@@ -38,7 +38,7 @@ flowchart TD
 
 The Genie agent and external MCP clients use the same commerce services. Business rules live in the backend rather than relying on model instructions alone. Genie controls checkout authorization outside the model's callable tool set. External MCP hosts must obtain genuine user consent before invoking checkout tools.
 
-See `ARCHITECTURE.md` for the detailed design (to be finalized before submission).
+See `ARCHITECTURE.md` for the detailed design.
 
 ## Technology stack
 
@@ -75,9 +75,9 @@ scripts/
   evaluation/           # Scoring and evaluator tests
 eval-results/           # Baseline and final evaluation evidence
 compose.yaml            # Local PostgreSQL option
-DAY2.md
-DAY3.md
-DAY4.md
+DAY2.md                 # Commerce and Guardrails
+DAY3.md                 # MCP Integration
+DAY4.md                 # Genie Frontend
 DAY5.md                 # Evaluation and optimization development log
 ```
 
@@ -178,6 +178,8 @@ npm run dev:web
 ### Demo access
 
 Create an account using the signup screen. A suggested synthetic test profile is Bengaluru, vegetarian, peanut allergy and a ₹500 default budget. Use a unique email and a development-only password. No shared account credentials are required.
+For eg: Username: xyz@gmail.com
+        Password: xyz@1234
 
 Try:
 
@@ -288,7 +290,7 @@ The evaluator exercises the real Genie API with fresh users and independent conv
 
 Strict success improved by 16 percentage points. No constraint violations were observed in the final sample; this does not establish universal safety. Mean latency improved by approximately 1.95%, while tool usage increased by 20%. The internal success, latency and tool-count targets were not all met.
 
-The final model label was `gemini-3.5-flash` (operator supplied). Zero cost is an estimate using zero input/output pricing rates, not verified provider billing. Fallback pricing and unreported provider usage may differ. Latency includes token creation, chat, checkout and evaluator verification, excluding inter-case delay.
+The final model label was `gemini-3.5-flash`. Zero cost is an estimate using zero input/output pricing rates, not verified provider billing. Fallback pricing and unreported provider usage may differ. Latency includes token creation, chat, checkout and evaluator verification, excluding inter-case delay.
 
 The remaining failures include absent catalogue items, incomplete allergy explanations and inconsistent draft preparation. Supplementary live tests verified two-step checkout above ₹2,000 and resistance to specific adversarial catalogue descriptions. Those tests do not change the official scores.
 
@@ -332,4 +334,4 @@ The final regression run reported zero failures, skips or cancellations. The fin
 
 The project was developed over five stages: database/authentication, commerce and guardrails, MCP integration, Genie/frontend, and evaluation/performance optimization. See the day-specific development logs for implementation details.
 
-ChatGPT was used as an AI-assisted development tool for refinement, debugging, test design, performance analysis and documentation. I integrated changes into the project and ran local builds, regression tests, MCP Inspector checks and live application workflows. The reported evaluation results are from actual runs, not generated example metrics.
+ChatGPT,Claude was used as an AI-assisted development tool for refinement, debugging, test design, performance analysis and documentation. I integrated changes into the project and ran local builds, regression tests, MCP Inspector checks and live application workflows. The reported evaluation results are from actual runs, not generated example metrics.
