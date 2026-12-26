@@ -6,6 +6,16 @@ An AI-powered food ordering application that connects natural-language conversat
 
 **Live demo:** 
 
+| Component | Link |
+|---|---|
+| Genie Web App | [Live Demo](https://twiggy-genie-pi-pied.vercel.app/) |
+| Commerce API | [Backend](https://twiggy-genie-7lwb.onrender.com) |
+| MCP Endpoint | https://twiggy-genie-7lwb.onrender.com/mcp |
+| Health Check | [API Health](https://twiggy-genie-7lwb.onrender.com/health) |
+
+The frontend is deployed on Vercel, the Express backend
+on Render, and PostgreSQL on Supabase.
+
 This is a competition prototype using a supplied synthetic catalogue. It does not process payments or dispatch real deliveries.
 
 ## Highlights

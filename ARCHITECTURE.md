@@ -256,7 +256,19 @@ flowchart LR
 
 The backend and frontend need matching origin and API URL configuration. Secrets remain on the server, and proxy trust must match the actual hosting topology. The backend requires a process that supports streaming connections and the simulator; the Next.js frontend does not run the commerce server. A dedicated evaluation database and controlled test-token endpoint are appropriate for the competition demo.
 
-Conversation state, rate limiting and model pacing are process-local. A multi-instance deployment would need coordinated session state, distributed limits and appropriate simulator coordination. Reconnecting to a different backend may require a fresh preview even though cart and order data remain persisted.
+Conversation state, rate limiting and model pacing are process-local.
+
+## Live Deployment
+
+| Component | Link |
+|---|---|
+| Genie Web App | [Live Demo](https://twiggy-genie-pi-pied.vercel.app/) |
+| Commerce API | [Backend](https://twiggy-genie-7lwb.onrender.com) |
+| MCP Endpoint | https://twiggy-genie-7lwb.onrender.com/mcp |
+| Health Check | [API Health](https://twiggy-genie-7lwb.onrender.com/health) |
+
+The frontend is deployed on Vercel, the Express backend
+on Render, and PostgreSQL on Supabase.
 
 ## 13. Limitations and design trade-offs
 
